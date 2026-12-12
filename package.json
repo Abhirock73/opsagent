@@ -1,0 +1,12 @@
+{
+  "name": "opsagent",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "install:all": "npm ci --prefix server && npm ci --prefix client --include=dev",
+    "build": "npm run install:all && npm run build --prefix client",
+    "start": "npm start --prefix server",
+    "test": "npm test --prefix server",
+    "eval": "node evals/run.js"
+  }
+}
