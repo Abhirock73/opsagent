@@ -1,0 +1,13 @@
+{
+  "dialer": {
+    "callWindowStart": "08:00",
+    "callWindowEnd": "19:00",
+    "note": "Regulatory window for recovery calls. Change only with compliance sign-off."
+  },
+  "whatsapp": {
+    "templates": {
+      "payment_reminder": { "status": "REJECTED", "updatedAt": "2026-12-10" },
+      "payment_receipt": { "status": "APPROVED", "updatedAt": "2026-08-01" }
+    }
+  }
+}

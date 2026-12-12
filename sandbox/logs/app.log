@@ -1,0 +1,7 @@
+2026-12-10T13:31:02Z WARN  dialer CALL_BLOCKED agent=A2 time=19:01 IST reason=OUTSIDE_PERMITTED_WINDOW
+2026-12-10T14:05:40Z WARN  dialer CALL_BLOCKED agent=A1 time=19:35 IST reason=OUTSIDE_PERMITTED_WINDOW
+2026-12-10T18:00:01Z INFO  report-job finance ledger for 2026-12-10 (IST business day): 5 successful payments, total=32000
+2026-12-10T19:50:00Z INFO  dashboard GET /summary date=2026-12-10 total=31500 count=4
+2026-12-11T05:12:09Z ERROR whatsapp send failed template=payment_reminder reason=TEMPLATE_NOT_APPROVED
+2026-12-11T05:12:10Z ERROR whatsapp send failed template=payment_reminder reason=TEMPLATE_NOT_APPROVED
+2026-12-11T06:00:00Z WARN  dialer queue build took 8400ms accounts=20000

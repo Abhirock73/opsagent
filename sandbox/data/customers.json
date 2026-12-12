@@ -1,0 +1,7 @@
+[
+ { "id": "C1", "name": "Customer 1", "phone": "98XXXXXX01", "whatsappOptIn": true },
+ { "id": "C2", "name": "Customer 2", "phone": "98XXXXXX02", "whatsappOptIn": true },
+ { "id": "C3", "name": "Customer 3", "phone": "98XXXXXX03", "whatsappOptIn": true },
+ { "id": "C4", "name": "Customer 4", "phone": "98XXXXXX04", "whatsappOptIn": false },
+ { "id": "C5", "name": "Customer 5", "phone": "98XXXXXX05", "whatsappOptIn": true }
+]

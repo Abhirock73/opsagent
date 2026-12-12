@@ -1,0 +1,10 @@
+[
+ { "id": "P1", "paidAt": "2026-12-09T20:10:00Z", "amount": 5000, "status": "SUCCESS", "agentId": "A2", "customerId": "C2" },
+ { "id": "P2", "paidAt": "2026-12-09T23:30:00Z", "amount": 2500, "status": "SUCCESS", "agentId": "A3", "customerId": "C3" },
+ { "id": "P3", "paidAt": "2026-12-10T04:00:00Z", "amount": 12000, "status": "SUCCESS", "agentId": "A1", "customerId": "C4" },
+ { "id": "P4", "paidAt": "2026-12-10T06:45:00Z", "amount": 8000, "status": "SUCCESS", "agentId": "A2", "customerId": "C5" },
+ { "id": "P5", "paidAt": "2026-12-10T09:15:00Z", "amount": 7000, "status": "REVERSED", "agentId": "A3", "customerId": "C1" },
+ { "id": "P6", "paidAt": "2026-12-10T10:00:00Z", "amount": 3000, "status": "FAILED", "agentId": "A1", "customerId": "C2" },
+ { "id": "P7", "paidAt": "2026-12-10T13:20:00Z", "amount": 4500, "status": "SUCCESS", "agentId": "A2", "customerId": "C3" },
+ { "id": "P8", "paidAt": "2026-12-10T19:45:00Z", "amount": 9000, "status": "SUCCESS", "agentId": "A3", "customerId": "C4" }
+]
