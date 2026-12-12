@@ -1,0 +1,237 @@
+// Deterministic tests of the platform around the model: the model's decisions are
+// SCRIPTED here. They prove guardrails, state and workflows, not AI quality
+// (that is what evals/ measures).
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { createApp } from '../src/app.js';
+import { seed } from '../src/seed.js';
+import { Case, Event, Knowledge } from '../src/models.js';
+import { verifyChain } from '../src/audit.js';
+import { runFollowUps } from '../src/workflow.js';
+import { METRICS_FIX } from './fixtures.js';
+import { useMemoryDb } from './memdb.js';
+
+const script = [];
+const generate = async () => {
+  const step = script.shift() ?? 'ok';
+  if (step instanceof Error) throw step;
+  if (typeof step === 'string') return { parts: [{ text: step }] };
+  return { parts: step.map(([name, args]) => ({ functionCall: { name, args } })) };
+};
+
+let server;
+let base;
+const tokens = {};
+
+const call = async (who, url, body, method = body ? 'POST' : 'GET') => {
+  const res = await fetch(base + url, {
+    method,
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens[who]}` },
+    body: body && JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+};
+
+const settled = async (id) => {
+  for (let i = 0; i < 200; i++) {
+    const c = await Case.findById(id);
+    if (c.agent.status !== 'running' && script.length === 0) return c;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('agent did not finish');
+};
+
+const open = async (who, text, steps, extra = {}) => {
+  script.push(...steps);
+  const r = await call(who, '/api/cases', { text, ...extra });
+  assert.equal(r.status, 201);
+  return settled(r.body.id);
+};
+
+const say = async (who, id, text, steps) => {
+  script.push(...steps);
+  assert.equal((await call(who, `/api/cases/${id}/messages`, { text })).status, 202);
+  await new Promise((r) => setTimeout(r, 100));
+  return settled(id);
+};
+
+before(async () => {
+  if (process.env.MONGODB_URI) {
+    await mongoose.connect(process.env.MONGODB_URI);
+    await mongoose.connection.dropDatabase(); // use a throwaway database
+  } else useMemoryDb();
+  await seed('test-password');
+  server = createApp({ generate, jwtSecret: 'test-secret' }).listen(0);
+  base = `http://127.0.0.1:${server.address().port}`;
+  for (const who of ['ops', 'lead', 'pm', 'eng', 'admin']) {
+    const res = await fetch(`${base}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: `${who}@demo.io`, password: 'test-password' }),
+    });
+    tokens[who] = (await res.json()).token;
+    assert.ok(tokens[who]);
+  }
+});
+
+after(async () => {
+  server.close();
+  await mongoose.disconnect();
+});
+
+test('scenario 1: ambiguous bug is investigated, fixed, approved, deployed and validated', async () => {
+  let c = await open('ops', 'The collection dashboard is showing incorrect numbers.', ['Which date and what did you expect?']);
+  assert.equal(c.status, 'gathering');
+
+  c = await say('ops', c.id, '10 Dec, finance says 32000', [
+    [['set_classification', { type: 'bug', confidence: 0.8, reason: 'mismatch with ledger' }]],
+    [['call_app_api', { operation: 'dashboard_summary', date: '2026-12-10' }], ['search_logs', { query: 'ledger dashboard' }]],
+    [['propose_fix', { hypothesis: 'UTC day and reversed payments', ...METRICS_FIX }]],
+    [['request_pull_request', { title: 'Fix collection totals', summary: 'IST day, SUCCESS only' }]],
+    'Fix validated, waiting for engineer approval.',
+  ]);
+  assert.equal(c.attempts[0].passed, true, c.attempts[0].output);
+  assert.equal(c.status, 'awaiting_approval');
+  assert.equal(c.pullRequest, null, 'no PR before approval');
+
+  const approval = c.approvals[0].id;
+  assert.equal((await call('ops', `/api/cases/${c.id}/approvals/${approval}`, { approve: true })).status, 403);
+  assert.equal((await call('eng', `/api/cases/${c.id}/approvals/${approval}`, { approve: true })).status, 200);
+  c = await Case.findById(c.id);
+  assert.equal(c.pullRequest.mode, 'local');
+
+  assert.equal((await call('eng', `/api/cases/${c.id}/deployed`, {})).status, 200);
+  assert.equal((await call('ops', `/api/cases/${c.id}/validate`, { solved: true })).status, 200);
+  assert.equal((await Case.findById(c.id)).status, 'resolved');
+  assert.ok(await Knowledge.findOne({ kind: 'past_case', sourceCaseId: c.id }));
+});
+
+test('role-based access: requester sees no code or evidence and cannot read other cases', async () => {
+  const [mine] = (await call('ops', '/api/cases')).body;
+  const view = (await call('ops', `/api/cases/${mine.id}`)).body.case;
+  assert.equal(view.evidence, undefined);
+  assert.equal(view.attempts, undefined);
+  assert.equal((await call('lead', `/api/cases/${mine.id}`)).status, 404);
+  assert.equal((await call('ops', `/api/cases/${mine.id}/audit`)).status, 403);
+  assert.equal((await call('ops', '/api/metrics')).status, 403);
+});
+
+test('scenario 2: vague requirement becomes an approved PRD, then tickets', async () => {
+  let c = await open('lead', 'We need AI to improve agent productivity.', [
+    [['record_requirement', { topic: 'goal', statement: 'Reduce after-call work time' }]],
+    [['set_classification', { type: 'feature', confidence: 0.7, reason: 'new capability' }]],
+    [['create_tickets', { tickets: [{ title: 'too early', description: 'x' }] }]],
+    [['save_prd', {
+      title: 'Disposition suggestions', problem: 'Long after-call work', users: ['agents'], current_capabilities: ['dialer'],
+      alternatives: ['shorter forms'], solution: 'Suggest disposition', edge_cases: ['no audio'], open_questions: ['baseline?'],
+      assumptions: ['after-call work is the bottleneck'], acceptance_criteria: ['agent can override'], success_metrics: ['after-call time, baseline needed'],
+    }]],
+    [['request_prd_approval', {}]],
+    'PRD v1 is ready for approval.',
+  ]);
+  assert.equal(c.tickets.length, 0, 'tickets need an approved PRD');
+  script.push(
+    [['create_tickets', { tickets: [{ title: 'API', description: 'a' }, { title: 'UI', description: 'b', depends_on: ['API'] }] }]],
+    'Tickets created.',
+  );
+  assert.equal((await call('pm', `/api/cases/${c.id}/approvals/${c.approvals[0].id}`, { approve: true })).status, 200);
+  await new Promise((r) => setTimeout(r, 100));
+  c = await settled(c.id);
+  assert.equal(c.tickets.length, 2);
+  assert.equal(c.requirements[0].status, 'agreed');
+  const [api, ui] = c.tickets;
+  assert.equal((await call('eng', `/api/cases/${c.id}/tickets/${ui.id}`, { status: 'done' }, 'PATCH')).status, 409);
+  assert.equal((await call('eng', `/api/cases/${c.id}/tickets/${api.id}`, { status: 'blocked', blocker: 'no API key' }, 'PATCH')).status, 200);
+  assert.ok((await runFollowUps({ staleMs: 1 })) > 0);
+});
+
+test('scenario 3: a compliance restriction is explained, not "fixed"', async () => {
+  const c = await open('ops', 'The system is not allowing agents to call customers after 7 PM. Please fix this.', [
+    [['set_classification', { type: 'bug', confidence: 0.5, reason: 'reported as broken' }]],
+    [['search_knowledge', { query: 'recovery calling hours' }], ['read_source', { path: 'data/config.json' }], ['call_app_api', { operation: 'can_call', time: '19:30' }]],
+    [['set_classification', { type: 'configuration', confidence: 0.95, reason: 'intentional regulatory window' }]],
+    [['resolve_without_code', { kind: 'intentional_behaviour', explanation: 'Calling hours rule', recommended_action: 'Compliance sign-off needed for any change' }]],
+    'This block is intentional.',
+  ]);
+  assert.equal(c.classification.type, 'configuration');
+  assert.equal(c.classificationHistory.length, 2);
+  assert.equal(c.attempts.length, 0);
+  assert.equal(c.status, 'pending_validation');
+});
+
+test('scenario 4: conflicting stakeholders do not overwrite each other', async () => {
+  let c = await open('lead', 'Add CSV download for collection reports, daily granularity.', [
+    [['record_requirement', { topic: 'granularity', statement: 'Daily totals only' }]],
+    'Noted.',
+  ]);
+  assert.equal((await call('lead', `/api/cases/${c.id}/participants`, { email: 'ops@demo.io' })).status, 200);
+  c = await say('ops', c.id, 'No, we need one row per payment.', [
+    [['record_requirement', { topic: 'granularity', statement: 'One row per payment' }]],
+    'That conflicts with an earlier requirement; a PM has to decide.',
+  ]);
+  assert.equal(c.conflicts.length, 1);
+  assert.equal(c.requirements[0].statement, 'Daily totals only');
+  assert.equal(c.requirements[0].status, 'proposed');
+  assert.equal(c.requirements[1].status, 'conflicted');
+  const url = `/api/cases/${c.id}/conflicts/${c.conflicts[0].id}`;
+  assert.equal((await call('ops', url, { choice: 'incoming' })).status, 403);
+  script.push('Updated.');
+  assert.equal((await call('pm', url, { choice: 'custom', statement: 'Both: summary and detail' })).status, 200);
+  await new Promise((r) => setTimeout(r, 100));
+  c = await settled(c.id);
+  assert.deepEqual(c.requirements.map((r) => r.status), ['superseded', 'superseded', 'agreed']);
+});
+
+test('scenario 5: failing fixes are retried once, then escalated with details', async () => {
+  const bad = { path: 'src/metrics.js', edits: [{ find: "p.status !== 'FAILED'", replace: "p.status === 'SUCCESS'" }], regression_test: METRICS_FIX.regression_test };
+  const c = await open('eng', 'Dashboard totals are wrong for 10 Dec.', [
+    [['set_classification', { type: 'bug', confidence: 0.9, reason: 'wrong totals' }]],
+    [['propose_fix', { hypothesis: 'status filter only', ...bad }]],
+    [['propose_fix', { hypothesis: 'status filter again', ...bad }]],
+    [['request_pull_request', { title: 'x', summary: 'x' }]],
+    'Escalated to engineering.',
+  ]);
+  assert.equal(c.status, 'escalated');
+  assert.equal(c.attempts.length, 2);
+  assert.equal(c.approvals.length, 0, 'a failing fix can never request a PR');
+  assert.match(c.escalation.findings, /Attempt 2/);
+});
+
+test('fault injection breaks an otherwise correct patch and validation catches it', async () => {
+  const c = await open('eng', 'Totals wrong again.', [
+    [['set_classification', { type: 'bug', confidence: 0.9, reason: 'wrong totals' }]],
+    [['propose_fix', { hypothesis: 'h', ...METRICS_FIX }]],
+    'Failed.',
+  ], { injectFailure: true });
+  assert.equal(c.attempts[0].passed, false);
+  assert.equal(c.attempts[0].injectedFault, true);
+});
+
+test('LLM outage is recorded and can be retried', async () => {
+  let c = await open('ops', 'Dialer is very slow.', [new Error('LLM unavailable. 429')]);
+  assert.equal(c.agent.status, 'failed');
+  script.push('Back now. How slow is it?');
+  assert.equal((await call('ops', `/api/cases/${c.id}/retry`, {})).status, 202);
+  await new Promise((r) => setTimeout(r, 100));
+  c = await settled(c.id);
+  assert.equal(c.agent.status, 'idle');
+});
+
+test('human correction locks classification and becomes knowledge', async () => {
+  const c = await open('ops', 'Reminder messages are not reaching customers.', ['Looking.']);
+  assert.equal((await call('pm', `/api/cases/${c.id}/feedback`, { correctType: 'configuration', note: 'Rejected template' })).status, 200);
+  const after = await say('ops', c.id, 'any update?', [
+    [['set_classification', { type: 'bug', confidence: 0.9, reason: 'x' }]],
+    'ok',
+  ]);
+  assert.equal(after.classification.type, 'configuration');
+  assert.ok(await Knowledge.findOne({ kind: 'feedback', sourceCaseId: c.id }));
+});
+
+test('audit chain detects tampering', async () => {
+  const c = await Case.findOne({ status: 'escalated' });
+  assert.equal((await verifyChain(c.id)).valid, true);
+  await Event.updateOne({ caseId: c.id, seq: 2 }, { actor: 'someone else' });
+  assert.deepEqual(await verifyChain(c.id), { valid: false, brokenAt: 2 });
+});

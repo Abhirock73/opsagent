@@ -60,6 +60,13 @@ export function createApp({ generate, jwtSecret, openPr }) {
     return c;
   };
 
+  // Human decisions must not race with a running agent writing the same case.
+  const loadIdle = async (req) => {
+    const c = await loadCase(req);
+    if (c.agent.status === 'running') throw new HttpError(409, 'OpsAgent is working on this case, try again in a moment');
+    return c;
+  };
+
   // Requesters see progress, not raw records, code, or internal attempts.
   const view = (c, user) => {
     const o = c.toObject();
@@ -131,38 +138,38 @@ export function createApp({ generate, jwtSecret, openPr }) {
   });
 
   app.post('/api/cases/:id/approvals/:approvalId', async (req, res) => {
-    const c = await loadCase(req);
+    const c = await loadIdle(req);
     const trigger = await wf.decideApproval(c, req.user, req.params.approvalId, req.body.approve === true, String(req.body.comment ?? ''), openPr ? { openPr } : {});
     if (trigger) start(c.id, req.user.id, trigger);
     res.json({ ok: true });
   });
 
   app.post('/api/cases/:id/conflicts/:conflictId', async (req, res) => {
-    const c = await loadCase(req);
+    const c = await loadIdle(req);
     const trigger = await wf.resolveConflict(c, req.user, req.params.conflictId, req.body.choice, req.body.statement);
     start(c.id, req.user.id, trigger);
     res.json({ ok: true });
   });
 
   app.patch('/api/cases/:id/tickets/:ticketId', async (req, res) => {
-    await wf.updateTicket(await loadCase(req), req.user, req.params.ticketId, req.body);
+    await wf.updateTicket(await loadIdle(req), req.user, req.params.ticketId, req.body);
     res.json({ ok: true });
   });
 
   app.post('/api/cases/:id/deployed', async (req, res) => {
-    await wf.markDeployed(await loadCase(req), req.user);
+    await wf.markDeployed(await loadIdle(req), req.user);
     res.json({ ok: true });
   });
 
   app.post('/api/cases/:id/validate', async (req, res) => {
-    const c = await loadCase(req);
+    const c = await loadIdle(req);
     const trigger = await wf.validateOutcome(c, req.user, req.body.solved === true, String(req.body.note ?? ''));
     if (trigger) start(c.id, req.user.id, trigger);
     res.json({ ok: true });
   });
 
   app.post('/api/cases/:id/feedback', async (req, res) => {
-    await wf.giveFeedback(await loadCase(req), req.user, req.body);
+    await wf.giveFeedback(await loadIdle(req), req.user, req.body);
     res.json({ ok: true });
   });
 
