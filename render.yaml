@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: opsagent
+    runtime: node
+    plan: free
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: NODE_ENV, value: production }
+      - { key: MONGODB_URI, sync: false }
+      - { key: GEMINI_API_KEY, sync: false }
+      - { key: SEED_PASSWORD, sync: false }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: GITHUB_TOKEN, sync: false }
+      - { key: GITHUB_REPO, sync: false }

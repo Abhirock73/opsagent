@@ -14,6 +14,7 @@ const STAFF = ['product', 'engineer', 'admin'];
 
 export function createApp({ generate, jwtSecret, openPr }) {
   const app = express();
+  app.set('trust proxy', 1); // real client IP behind the host's proxy
   app.use(express.json({ limit: '100kb' }));
 
   const start = (caseId, userId, trigger) => {
