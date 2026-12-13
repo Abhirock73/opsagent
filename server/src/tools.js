@@ -2,6 +2,7 @@
 // is ALLOWED lives here in code, so a wrong or manipulated model cannot skip it.
 import crypto from 'node:crypto';
 import * as sandbox from './sandbox.js';
+import { Message } from './models.js';
 import { searchKnowledge, findSimilarCases } from './knowledge.js';
 import { logEvent, notify } from './audit.js';
 
@@ -191,6 +192,11 @@ const handlers = {
 
   async propose_fix({ case: c, flags }, { hypothesis, path, edits = [], regression_test }) {
     if (c.classification?.type !== 'bug') return { error: 'Classify as bug first.' };
+    const humanMsgs = (await Message.find({ caseId: c.id }).sort({ createdAt: 1 }).lean()).filter((m) => m.role !== 'agent');
+    const hasNumberOrDate = /\d|\b(?:today|yesterday|january|february|march|april|june|july|august|september|october|november|december)\b/i;
+    if (humanMsgs.length < 2 && !hasNumberOrDate.test(humanMsgs[0]?.text ?? '')) {
+      return { error: 'Ask the reporter to confirm which date, screen, or expected value they mean before calling propose_fix.' };
+    }
     const failed = c.attempts.filter((a) => !a.passed && a.cycle === c.agent.cycle).length;
     if (failed >= MAX_FIX_ATTEMPTS) return { error: 'Attempt limit reached. The case is escalated.' };
     let applied = edits;

@@ -201,7 +201,7 @@ test('scenario 5: failing fixes are retried once, then escalated with details', 
 });
 
 test('fault injection breaks an otherwise correct patch and validation catches it', async () => {
-  const c = await open('eng', 'Totals wrong again.', [
+  const c = await open('eng', 'Totals wrong again for 10 Dec.', [
     [['set_classification', { type: 'bug', confidence: 0.9, reason: 'wrong totals' }]],
     [['propose_fix', { hypothesis: 'h', ...METRICS_FIX }]],
     'Failed.',
@@ -344,7 +344,7 @@ test('requester does not see file paths or code in messages or facts, staff stil
 });
 
 test('pending pull_request approval appends honest waiting status to reply', async () => {
-  const c = await open('ops', 'Dashboard totals wrong.', [
+  const c = await open('ops', 'Dashboard totals wrong for 10 Dec.', [
     [['set_classification', { type: 'bug', confidence: 0.9, reason: 'wrong totals' }]],
     [['propose_fix', { hypothesis: 'IST day and status', ...METRICS_FIX }]],
     [['request_pull_request', { title: 'Fix totals', summary: 'Use IST day and SUCCESS only' }]],
@@ -394,4 +394,15 @@ test('requester view drops empty facts and cleans classification.reason and clas
   const staffCase = (await call('eng', `/api/cases/${c.id}`)).body.case;
   assert.match(staffCase.classification.reason, /src\/metrics\.js/);
   assert.match(staffCase.classificationHistory[0].reason, /src\/metrics\.js/);
+});
+
+test('propose_fix is rejected when reporter has not confirmed date or expected value', async () => {
+  const c = await open('lead', 'The collection dashboard is showing incorrect numbers.', [
+    [['set_classification', { type: 'bug', confidence: 0.8, reason: 'wrong numbers' }]],
+    [['propose_fix', { hypothesis: 'h', ...METRICS_FIX }]],
+    'Logs show 40500 on the dashboard and 32000 in the ledger for 10 December. Is this what you mean?',
+  ]);
+  assert.equal(c.attempts.length, 0);
+  const toolEvent = (await Event.find({ caseId: c.id, type: 'tool_call' })).find((e) => e.data.name === 'propose_fix');
+  assert.match(toolEvent.data.result, /Ask the reporter/);
 });
