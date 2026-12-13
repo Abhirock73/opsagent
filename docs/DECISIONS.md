@@ -14,3 +14,7 @@
 | UI updates | Polling | WebSockets | Simpler and reliable on free hosting; a little delay. |
 | Hosting | One Express service serving React | Separate Vercel + Render | One deploy, no CORS. |
 | Model | Gemini Flash with Flash-Lite fallback | Paid frontier models | Free tier. Quality must be judged by the evals. |
+| Confirmation before a fix | Code check in `propose_fix` | Prompt rule only | The model once assumed the date and total from logs. The check is a simple heuristic. |
+| Rate limits | Cooldown per model, fallback, run deadline | Retrying the same model | Daily quota does not recover within a run. |
+| Requester privacy | Redact when serving the requester; stored text unchanged | Sanitising stored data | Staff keep full detail. Pattern matching is imperfect. |
+| Model output | Normalise types in `save_prd` | Trusting the tool schema | The model sent a list where text was required. |
