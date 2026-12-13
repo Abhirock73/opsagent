@@ -342,3 +342,56 @@ test('requester does not see file paths or code in messages or facts, staff stil
   const stored = (await Message.find({ caseId: c.id, role: 'agent' }).lean())[0];
   assert.equal(stored.text, 'Found issue in src/metrics.js with `paidAt.slice(0, 10)`.');
 });
+
+test('pending pull_request approval appends honest waiting status to reply', async () => {
+  const c = await open('ops', 'Dashboard totals wrong.', [
+    [['set_classification', { type: 'bug', confidence: 0.9, reason: 'wrong totals' }]],
+    [['propose_fix', { hypothesis: 'IST day and status', ...METRICS_FIX }]],
+    [['request_pull_request', { title: 'Fix totals', summary: 'Use IST day and SUCCESS only' }]],
+    'I fixed the bug and submitted a pull request.',
+  ]);
+  const msg = (await Message.find({ caseId: c.id, role: 'agent' }).sort({ createdAt: -1 }).limit(1))[0];
+  assert.match(msg.text, /Status: not fixed yet\. Waiting for engineer approval; no pull request has been opened\./);
+});
+
+test('requester redaction unwraps backticks on business terms and redacts only paths and real code', async () => {
+  const c = await open('lead', 'Numbers off.', [
+    'Excluded `REVERSED` in `Asia/Kolkata`, not `src/metrics.js` (`p.status !== \'FAILED\'`).',
+  ]);
+  const reqReply = (await call('lead', `/api/cases/${c.id}`)).body.messages.find((m) => m.role === 'agent').text;
+  assert.match(reqReply, /REVERSED/);
+  assert.match(reqReply, /Asia\/Kolkata/);
+  assert.doesNotMatch(reqReply, /`/);
+  assert.doesNotMatch(reqReply, /src\/metrics\.js|p\.status !== 'FAILED'/);
+
+  const staffReply = (await call('eng', `/api/cases/${c.id}`)).body.messages.find((m) => m.role === 'agent').text;
+  assert.match(staffReply, /`REVERSED`/);
+  assert.match(staffReply, /src\/metrics\.js/);
+});
+
+test('requester view drops empty facts and cleans classification.reason and classificationHistory', async () => {
+  const c = await open('lead', 'Metrics mismatch.', [
+    [['record_facts', { facts: [{ key: null, value: null }, { key: 'day', value: '10 Dec' }] }]],
+    [['set_classification', {
+      type: 'bug',
+      confidence: 0.9,
+      reason: 'In src/metrics.js filtering `p.status !== \'FAILED\'` for `REVERSED` in `Asia/Kolkata`.',
+    }]],
+    'Investigated.',
+  ]);
+  // Simulate legacy null fact stored directly in DB.
+  c.facts.push({ key: null, value: null, by: 'Meera (Collections Head)' });
+  c.markModified('facts');
+  await c.save();
+
+  const reqCase = (await call('lead', `/api/cases/${c.id}`)).body.case;
+  assert.deepEqual(reqCase.facts.map((f) => ({ key: f.key, value: f.value })), [{ key: 'day', value: '10 Dec' }]);
+  assert.match(reqCase.classification.reason, /REVERSED/);
+  assert.match(reqCase.classification.reason, /Asia\/Kolkata/);
+  assert.doesNotMatch(reqCase.classification.reason, /src\/metrics\.js|p\.status !== 'FAILED'|`/);
+  assert.doesNotMatch(reqCase.classificationHistory[0].reason, /src\/metrics\.js|p\.status !== 'FAILED'|`/);
+
+  const staffCase = (await call('eng', `/api/cases/${c.id}`)).body.case;
+  assert.match(staffCase.classification.reason, /src\/metrics\.js/);
+  assert.match(staffCase.classificationHistory[0].reason, /src\/metrics\.js/);
+});

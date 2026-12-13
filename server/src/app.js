@@ -14,8 +14,11 @@ const STAFF = ['product', 'engineer', 'admin'];
 const stripTech = (s) =>
   String(s ?? '')
     .replace(/```[\s\S]*?```/g, '[redacted]')
-    .replace(/`[^`]*`/g, '[redacted]')
-    .replace(/(?:[\w.-]+\/)*[\w.-]+\.(?:js|json|log)\b|(?:src|data|logs|test)\/[\w./-]*/gi, '[redacted]');
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/(?:[\w.-]+\/)*[\w.-]+\.(?:js|jsx|ts|tsx|json|log|md|yaml|yml)\b|(?:src|data|logs|test|sandbox|server|client)\/[\w./-]*/gi, '[redacted]')
+    .replace(/\b[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*\([^)\n]*\)/g, '[redacted]')
+    .replace(/[\w.$()]+\s*(?:===|!==|=>)\s*(?:'[^']*'|"[^"]*"|[\w.$()]+)/g, '[redacted]')
+    .replace(/\b(?:const|let|var)\s+[a-zA-Z_$][\w$]*\s*=[^;\n]+;?/g, '[redacted]');
 
 export function createApp({ generate, jwtSecret, openPr }) {
   const app = express();
@@ -83,7 +86,13 @@ export function createApp({ generate, jwtSecret, openPr }) {
       delete o.attempts;
       delete o.pullRequest;
       delete o.escalation;
-      o.facts = o.facts.map((f) => ({ ...f, key: stripTech(f.key), value: stripTech(f.value) }));
+      o.facts = o.facts
+        .map((f) => ({ ...f, key: stripTech(f.key).trim(), value: stripTech(f.value).trim() }))
+        .filter((f) => f.key && f.value);
+      if (o.classification?.reason) {
+        o.classification = { ...o.classification, reason: stripTech(o.classification.reason) };
+      }
+      o.classificationHistory = o.classificationHistory.map((h) => ({ ...h, reason: stripTech(h.reason) }));
     }
     return o;
   };

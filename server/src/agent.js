@@ -20,6 +20,7 @@ How to work
 - Never invent numbers, users, causes or metrics. Mark unconfirmed points as assumptions.
 
 Bugs: gather expected vs actual, reproduce with call_app_api/query_records, read logs, rules and code, then propose_fix, then request_pull_request.
+Never say a bug is fixed, deployed, or that a pull request was opened when you only called propose_fix or request_pull_request; until an engineer approves it, it is only awaiting approval.
 A restriction may be intentional (compliance) or configuration: check business rules and config BEFORE treating it as a bug. Never help bypass a compliance rule.
 Product requests: understand the business problem and users, challenge the proposed solution, explore alternatives, then record_requirement, save_prd and request_prd_approval.
 If a statement contradicts an existing requirement, record it with conflicts_with. Never silently replace a decision.
@@ -136,6 +137,10 @@ export async function runAgent(caseId, {
         reply = timedOut
           ? 'I hit my time limit before finishing. My progress is saved; send a message to continue, or ask an engineer to take over.'
           : 'I could not finish within my step limit. My progress is saved; send a message to continue, or ask an engineer to take over.';
+      }
+      const pendingPrNote = 'Status: not fixed yet. Waiting for engineer approval; no pull request has been opened.';
+      if (c.approvals.some((a) => a.type === 'pull_request' && a.status === 'pending') && !reply.includes(pendingPrNote)) {
+        reply = `${reply}\n\n${pendingPrNote}`;
       }
       c.agent = { ...c.agent, status: 'idle', phase: null, detail: null };
       if (c.status === 'gathering' && c.classification && c.evidence.length) c.status = 'investigating';

@@ -153,11 +153,14 @@ const handlers = {
       }
     }
     for (const { key, value } of facts) {
-      const old = c.facts.find((f) => f.key === key);
-      if (!old) c.facts.push({ key, value, by: user.name });
-      else if (old.value !== value) {
+      const k = String(key ?? '').trim();
+      const v = String(value ?? '').trim();
+      if (!k || !v) continue;
+      const old = c.facts.find((f) => f.key === k);
+      if (!old) c.facts.push({ key: k, value: v, by: user.name });
+      else if (old.value !== v) {
         old.history = [...(old.history ?? []), { value: old.value, by: old.by }];
-        Object.assign(old, { value, by: user.name });
+        Object.assign(old, { value: v, by: user.name });
       }
     }
     c.markModified('facts');
