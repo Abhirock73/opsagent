@@ -2,8 +2,13 @@
 //   BASE_URL=http://localhost:4000 SEED_PASSWORD=demo1234 npm run eval [-- case-id ...]
 // Use a fresh database: earlier cases can be found as duplicates and change behaviour.
 import fs from 'node:fs';
+import { loadResults, upsertRow, saveResults } from './report.js';
 
 const base = process.env.BASE_URL || 'http://localhost:4000';
+const timeoutMs = Number(process.env.EVAL_TIMEOUT_MS || 600_000);
+const pollMs = Number(process.env.EVAL_POLL_MS || 2000);
+const jsonPath = new URL('./results.json', import.meta.url);
+const mdPath = new URL('./results.md', import.meta.url);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let token;
 
@@ -19,12 +24,13 @@ async function api(path, body) {
 }
 
 async function settle(id) {
-  for (let i = 0; i < 200; i++) {
-    await sleep(2000);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await sleep(pollMs);
     const data = await api(`/cases/${id}`);
     if (data.case.agent.status !== 'running') return data;
   }
-  throw new Error('timed out');
+  throw new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`);
 }
 
 function check(expect, { case: c, messages }, events) {
@@ -50,10 +56,11 @@ function check(expect, { case: c, messages }, events) {
 token = (await api('/login', { email: 'admin@demo.io', password: process.env.SEED_PASSWORD || 'demo1234' })).token;
 const only = process.argv.slice(2);
 const cases = JSON.parse(fs.readFileSync(new URL('./cases.json', import.meta.url))).filter((c) => !only.length || only.includes(c.id));
-const rows = [];
+let rows = only.length ? loadResults(jsonPath) : [];
 
 for (const item of cases) {
   const started = Date.now();
+  let row;
   try {
     const [first, ...rest] = item.turns;
     const { id } = await api('/cases', { text: first });
@@ -62,24 +69,36 @@ for (const item of cases) {
       await api(`/cases/${id}/messages`, { text });
       data = await settle(id);
     }
-    const { events } = await api(`/cases/${id}/audit`);
+    const { events, models } = await api(`/cases/${id}/audit`);
     const r = check(item.expect, data, events);
-    rows.push({ id: item.id, pass: !r.failed.length, detail: r.failed.join(', '), type: r.type, tools: r.tools.join(' '), seconds: Math.round((Date.now() - started) / 1000) });
+    row = {
+      id: item.id,
+      pass: !r.failed.length,
+      detail: r.failed.join(', '),
+      type: r.type,
+      tools: r.tools.join(' '),
+      model: models?.length ? models.join(', ') : '-',
+      seconds: Math.round((Date.now() - started) / 1000),
+      ranAt: new Date().toISOString(),
+    };
   } catch (err) {
-    rows.push({ id: item.id, pass: false, detail: err.message, type: '-', tools: '-', seconds: Math.round((Date.now() - started) / 1000) });
+    row = {
+      id: item.id,
+      pass: false,
+      detail: err.message,
+      type: '-',
+      tools: '-',
+      model: '-',
+      seconds: Math.round((Date.now() - started) / 1000),
+      ranAt: new Date().toISOString(),
+    };
   }
-  console.log(rows.at(-1));
+  rows = upsertRow(rows, row);
+  console.log(row);
+  const metrics = await api('/metrics').catch(() => null);
+  saveResults({ jsonPath, mdPath, rows, metrics });
   await sleep(Number(process.env.EVAL_PAUSE_MS || 15000)); // free-tier rate limits
 }
 
-const metrics = await api('/metrics');
 const passed = rows.filter((r) => r.pass).length;
-fs.writeFileSync(new URL('./results.md', import.meta.url), `# Eval results (${new Date().toISOString()})
-
-Passed ${passed}/${rows.length}. LLM calls ${metrics.llmCalls}, failures ${metrics.llmFailures}, p50 ${metrics.latencyP50Ms} ms, p95 ${metrics.latencyP95Ms} ms, est. cost $${metrics.estimatedCostUsd} (cumulative for this database).
-
-| case | result | failed checks | type | tools | seconds |
-|---|---|---|---|---|---|
-${rows.map((r) => `| ${r.id} | ${r.pass ? 'PASS' : 'FAIL'} | ${r.detail.replaceAll('|', '/')} | ${r.type} | ${r.tools} | ${r.seconds} |`).join('\n')}
-`);
 console.log(`${passed}/${rows.length} passed. See evals/results.md`);

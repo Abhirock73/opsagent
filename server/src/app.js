@@ -177,7 +177,10 @@ export function createApp({ generate, jwtSecret, openPr }) {
   app.get('/api/cases/:id/audit', async (req, res) => {
     const c = await loadCase(req);
     if (!isStaff(req.user)) throw new HttpError(403, 'Staff only');
-    res.json({ integrity: await verifyChain(c.id), events: await Event.find({ caseId: c.id }).sort({ seq: 1 }).lean() });
+    const calls = await LlmCall.find({ caseId: c.id }).lean();
+    const okModels = calls.filter((x) => x.ok).map((x) => x.model);
+    const models = [...new Set(okModels.length ? okModels : calls.map((x) => x.model))];
+    res.json({ integrity: await verifyChain(c.id), events: await Event.find({ caseId: c.id }).sort({ seq: 1 }).lean(), models });
   });
 
   app.get('/api/notifications', async (req, res) => {

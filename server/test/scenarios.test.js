@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
 import { seed } from '../src/seed.js';
-import { Case, Event, Knowledge, Message, User } from '../src/models.js';
+import { Case, Event, Knowledge, LlmCall, Message, User } from '../src/models.js';
 import { geminiProvider } from '../src/llm.js';
 import { runAgent } from '../src/agent.js';
 import { verifyChain } from '../src/audit.js';
@@ -308,4 +308,8 @@ test('runAgent tracks transient rate_limited phase and stops at overall deadline
   assert.equal(done.agent.phase, null);
   const last = (await Message.find({ caseId: c.id }).sort({ createdAt: -1 }).limit(1))[0];
   assert.match(last.text, /time limit/i);
+
+  await LlmCall.create({ caseId: c.id, model: 'm-ok', ok: true, latencyMs: 10 });
+  const audit = await call('eng', `/api/cases/${c.id}/audit`);
+  assert.deepEqual(audit.body.models, ['m-ok']);
 });
