@@ -95,7 +95,15 @@ export default function CaseView({ id, user }) {
               <div>{m.text}</div>
             </div>
           ))}
-          {running && <p className="muted">OpsAgent is working...</p>}
+          {running && (
+            <p className="muted">
+              {c.agent.phase === 'rate_limited'
+                ? `OpsAgent is rate limited (${c.agent.detail || 'retrying'})...`
+                : c.agent.phase === 'retrying'
+                  ? `OpsAgent is retrying (${c.agent.detail || 'temporary error'})...`
+                  : 'OpsAgent is working...'}
+            </p>
+          )}
           {c.agent.status === 'failed' && (
             <p className="error">Run failed: {c.agent.error} <button onClick={() => act('/retry', {})}>Retry</button></p>
           )}

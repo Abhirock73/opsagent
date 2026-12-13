@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
 import { seed } from '../src/seed.js';
-import { Case, Event, Knowledge } from '../src/models.js';
+import { Case, Event, Knowledge, Message, User } from '../src/models.js';
+import { geminiProvider } from '../src/llm.js';
+import { runAgent } from '../src/agent.js';
 import { verifyChain } from '../src/audit.js';
 import { runFollowUps } from '../src/workflow.js';
 import { METRICS_FIX } from './fixtures.js';
@@ -234,4 +236,76 @@ test('audit chain detects tampering', async () => {
   assert.equal((await verifyChain(c.id)).valid, true);
   await Event.updateOne({ caseId: c.id, seq: 2 }, { actor: 'someone else' });
   assert.deepEqual(await verifyChain(c.id), { valid: false, brokenAt: 2 });
+});
+
+test('geminiProvider logs failures, skips long 429 retries, cools down model, and reports rate_limited', async () => {
+  const seenModels = [];
+  const waits = [];
+  const statuses = [];
+  const logged = [];
+  const origError = console.error;
+  console.error = (...args) => logged.push(args);
+  try {
+    const fetchImpl = async (url) => {
+      const model = url.match(/models\/([^:]+):/)?.[1];
+      seenModels.push(model);
+      if (model === 'm1') {
+        return {
+          ok: false,
+          status: 429,
+          json: async () => ({
+            error: {
+              message: 'Quota exceeded for generate_content_free_tier_requests',
+              details: [{ retryDelay: '43200s' }],
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [{ content: { parts: [{ text: 'from fallback' }] } }] }),
+      };
+    };
+    const gen = geminiProvider({ apiKey: 'test-key', models: ['m1', 'm2'], fetchImpl, wait: async (ms) => waits.push(ms) });
+    const first = await gen({
+      system: 's',
+      contents: [],
+      caseId: 'c1',
+      onStatus: async (phase, detail) => statuses.push({ phase, detail }),
+    });
+    assert.equal(first.parts[0].text, 'from fallback');
+    assert.deepEqual(seenModels, ['m1', 'm2']);
+    assert.equal(waits.length, 0);
+    assert.equal(logged.length, 1);
+    assert.equal(statuses[0].phase, 'rate_limited');
+
+    await gen({ system: 's', contents: [], caseId: 'c1' });
+    assert.deepEqual(seenModels, ['m1', 'm2', 'm2'], 'm1 stays in cooldown on subsequent calls');
+  } finally {
+    console.error = origError;
+  }
+});
+
+test('runAgent tracks transient rate_limited phase and stops at overall deadline', async () => {
+  const user = await User.findOne({ email: 'ops@demo.io' });
+  const c = await Case.create({ title: 'Deadline test', requesterId: user.id, participantIds: [] });
+  await Message.create({ caseId: c.id, authorId: user.id, authorName: user.name, role: user.role, text: 'Test' });
+  let calls = 0;
+  let observedPhase = null;
+  const generate = async ({ onStatus }) => {
+    calls++;
+    await onStatus('rate_limited', 'm1 quota exhausted');
+    observedPhase = (await Case.findById(c.id)).agent.phase;
+    await new Promise((r) => setTimeout(r, 60));
+    return { parts: [{ functionCall: { name: 'list_source', args: {} } }] };
+  };
+  await runAgent(c.id, { generate, userId: user.id, deadlineMs: 40 });
+  const done = await Case.findById(c.id);
+  assert.equal(observedPhase, 'rate_limited');
+  assert.equal(calls, 1);
+  assert.equal(done.agent.status, 'idle');
+  assert.equal(done.agent.phase, null);
+  const last = (await Message.find({ caseId: c.id }).sort({ createdAt: -1 }).limit(1))[0];
+  assert.match(last.text, /time limit/i);
 });

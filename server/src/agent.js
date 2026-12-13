@@ -5,6 +5,7 @@ import { searchKnowledge } from './knowledge.js';
 import { logEvent } from './audit.js';
 
 const MAX_STEPS = 12;
+const DEFAULT_DEADLINE_MS = 300_000;
 
 export const SYSTEM_PROMPT = `You are an AI product manager and engineer for a loan-collections company (dashboard, dialer, WhatsApp).
 You own each case until the original problem is solved.
@@ -72,9 +73,14 @@ WHAT TO HANDLE NOW: ${trigger}`,
 const running = new Set();
 const again = new Map(); // triggers that arrived while a run was active
 
-export async function runAgent(caseId, { generate, userId, trigger = 'Reply to the latest message.' }) {
+export async function runAgent(caseId, {
+  generate,
+  userId,
+  trigger = 'Reply to the latest message.',
+  deadlineMs = Number(process.env.AGENT_DEADLINE_MS || DEFAULT_DEADLINE_MS),
+}) {
   if (running.has(caseId)) {
-    again.set(caseId, { generate, userId, trigger });
+    again.set(caseId, { generate, userId, trigger, deadlineMs });
     return;
   }
   running.add(caseId);
@@ -82,15 +88,30 @@ export async function runAgent(caseId, { generate, userId, trigger = 'Reply to t
     const c = await Case.findById(caseId);
     const user = await User.findById(userId);
     const speaker = { id: user.id, name: user.name, role: user.role };
-    c.agent = { ...c.agent, status: 'running', error: null, lastTrigger: trigger, userId };
+    const deadlineAt = Date.now() + deadlineMs;
+    c.agent = { ...c.agent, status: 'running', phase: null, detail: null, error: null, lastTrigger: trigger, userId };
     c.markModified('agent');
     await c.save();
+    const onStatus = async (phase, detail = null) => {
+      c.agent = { ...c.agent, status: 'running', phase, detail };
+      c.markModified('agent');
+      await c.save();
+    };
     const flags = { injectFailure: Boolean(c.agent.injectFailure) };
     const contents = await buildContents(c, `${trigger} The current speaker is ${speaker.name} [${speaker.role}].`);
     let reply = '';
+    let timedOut = false;
     try {
       for (let step = 0; step < MAX_STEPS; step++) {
-        const { parts } = await generate({ system: SYSTEM_PROMPT, contents, tools: declarations, caseId });
+        if (Date.now() >= deadlineAt) {
+          timedOut = true;
+          break;
+        }
+        const { parts } = await generate({ system: SYSTEM_PROMPT, contents, tools: declarations, caseId, deadlineAt, onStatus });
+        if (c.agent.phase) {
+          c.agent = { ...c.agent, phase: null, detail: null };
+          c.markModified('agent');
+        }
         const calls = parts.filter((p) => p.functionCall);
         if (!calls.length) {
           reply = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('').trim();
@@ -105,14 +126,22 @@ export async function runAgent(caseId, { generate, userId, trigger = 'Reply to t
           responses.push({ functionResponse: { ...(functionCall.id ? { id: functionCall.id } : {}), name: functionCall.name, response } });
         }
         contents.push({ role: 'user', parts: responses });
+        if (Date.now() >= deadlineAt) {
+          timedOut = true;
+          break;
+        }
       }
-      if (!reply) reply = 'I could not finish within my step limit. My progress is saved; send a message to continue, or ask an engineer to take over.';
-      c.agent = { ...c.agent, status: 'idle' };
+      if (!reply) {
+        reply = timedOut
+          ? 'I hit my time limit before finishing. My progress is saved; send a message to continue, or ask an engineer to take over.'
+          : 'I could not finish within my step limit. My progress is saved; send a message to continue, or ask an engineer to take over.';
+      }
+      c.agent = { ...c.agent, status: 'idle', phase: null, detail: null };
       if (c.status === 'gathering' && c.classification && c.evidence.length) c.status = 'investigating';
       await Message.create({ caseId, authorName: 'OpsAgent', role: 'agent', text: reply });
       await logEvent(caseId, 'agent', 'reply', { text: reply });
     } catch (err) {
-      c.agent = { ...c.agent, status: 'failed', error: err.message };
+      c.agent = { ...c.agent, status: 'failed', phase: null, detail: null, error: err.message };
       await logEvent(caseId, 'system', 'agent_failed', { error: err.message });
     }
     c.markModified('agent');
@@ -131,7 +160,7 @@ export async function runAgent(caseId, { generate, userId, trigger = 'Reply to t
 export async function recoverInterruptedRuns() {
   for (const c of await Case.find({})) {
     if (c.agent?.status === 'running') {
-      c.agent = { ...c.agent, status: 'failed', error: 'Server restarted during processing. Press retry.' };
+      c.agent = { ...c.agent, status: 'failed', phase: null, detail: null, error: 'Server restarted during processing. Press retry.' };
       c.markModified('agent');
       await c.save();
     }
