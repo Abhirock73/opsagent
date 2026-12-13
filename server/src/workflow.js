@@ -1,5 +1,5 @@
 // Human decisions, ticket tracking, validation, and follow-ups.
-import { Case, Knowledge, Message } from './models.js';
+import { Case, Knowledge, Message, asText } from './models.js';
 import { logEvent, notify } from './audit.js';
 import { openPullRequest } from './sandbox.js';
 
@@ -40,7 +40,12 @@ export async function decideApproval(c, user, approvalId, approve, comment = '',
   } else if (approve && a.type === 'prd') {
     const prd = c.prds.find((p) => p.version === a.payload.version);
     for (const r of c.requirements) if (prd.requirements.some((x) => x.id === r.id) && r.status === 'proposed') r.status = 'agreed';
-    await Knowledge.create({ kind: 'prd', title: prd.title, body: `${prd.problem}\n${prd.solution}`, sourceCaseId: c.id });
+    await Knowledge.create({
+      kind: 'prd',
+      title: asText(prd.title),
+      body: [asText(prd.problem), asText(prd.solution)].filter(Boolean).join('\n'),
+      sourceCaseId: c.id,
+    });
     c.status = 'in_progress';
     trigger = 'The PRD was approved. Create engineering tickets now.';
   } else {
@@ -121,8 +126,8 @@ export async function validateOutcome(c, user, solved, note = '') {
     c.status = 'resolved';
     await Knowledge.create({
       kind: 'past_case',
-      title: c.title,
-      body: c.resolution?.explanation ?? c.pullRequest?.body ?? c.prds.at(-1)?.solution ?? note,
+      title: asText(c.title),
+      body: asText(c.resolution?.explanation ?? c.pullRequest?.body ?? c.prds.at(-1)?.solution ?? note),
       sourceCaseId: c.id,
     });
     await c.save();
@@ -150,8 +155,8 @@ export async function giveFeedback(c, user, { correctType, note }) {
   }
   await Knowledge.create({
     kind: 'feedback',
-    title: `Correction on: ${c.title}`,
-    body: `${correctType ? `Correct type is ${correctType}. ` : ''}${note}`,
+    title: `Correction on: ${asText(c.title)}`,
+    body: `${correctType ? `Correct type is ${asText(correctType)}. ` : ''}${asText(note)}`,
     sourceCaseId: c.id,
   });
   await logEvent(c.id, user.name, 'feedback', { correctType, note });

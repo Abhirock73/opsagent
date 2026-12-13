@@ -445,3 +445,43 @@ test('requester reply does not include details of an inaccessible case', async (
   assert.doesNotMatch(reply, /VIP gateway batch 99 timeout/i);
   assert.doesNotMatch(reply, /Gateway secret token 77 expired/i);
 });
+
+test('save_prd normalises array solution and Knowledge.create handles legacy array PRDs', async () => {
+  let c = await open('admin', 'Need automated call summaries for agents.', [
+    [['set_classification', { type: 'feature', confidence: 0.9, reason: 'new feature' }]],
+    [['save_prd', {
+      title: 'Call summary notes',
+      problem: 'Manual wrap-up takes too long',
+      users: 'agents',
+      current_capabilities: ['dialer'],
+      alternatives: ['dropdown templates'],
+      solution: ['Transcribe call', 'Draft summary for agent review'],
+      edge_cases: ['short call'],
+      open_questions: ['retention period?'],
+      assumptions: ['audio available'],
+      acceptance_criteria: ['agent can edit before saving'],
+      success_metrics: ['wrap-up time, baseline needed'],
+    }]],
+    [['request_prd_approval', {}]],
+    'PRD ready for approval.',
+  ]);
+  assert.equal(c.prds[0].solution, 'Transcribe call\nDraft summary for agent review');
+  assert.deepEqual(c.prds[0].users, ['agents']);
+
+  script.push('Approved.');
+  assert.equal((await call('pm', `/api/cases/${c.id}/approvals/${c.approvals[0].id}`, { approve: true })).status, 200);
+  await new Promise((r) => setTimeout(r, 100));
+  c = await settled(c.id);
+  const prdKnowledge = await Knowledge.findOne({ kind: 'prd', sourceCaseId: c.id });
+  assert.equal(typeof prdKnowledge.body, 'string');
+  assert.match(prdKnowledge.body, /Transcribe call\nDraft summary for agent review/);
+
+  // Simulate legacy DB record that still has an array solution during final validation.
+  c.prds[0].solution = ['Legacy step 1', 'Legacy step 2'];
+  c.status = 'pending_validation';
+  c.markModified('prds');
+  await c.save();
+  assert.equal((await call('admin', `/api/cases/${c.id}/validate`, { solved: true })).status, 200);
+  const pastKnowledge = await Knowledge.findOne({ kind: 'past_case', sourceCaseId: c.id });
+  assert.equal(pastKnowledge.body, 'Legacy step 1\nLegacy step 2');
+});

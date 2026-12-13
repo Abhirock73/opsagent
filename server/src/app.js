@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { Case, Event, Knowledge, LlmCall, Message, Notification, User } from './models.js';
+import { Case, Event, Knowledge, LlmCall, Message, Notification, User, asText } from './models.js';
 import { logEvent, verifyChain } from './audit.js';
 import { runAgent } from './agent.js';
 import * as wf from './workflow.js';
@@ -211,7 +211,7 @@ export function createApp({ generate, jwtSecret, openPr }) {
   app.get('/api/knowledge', staffOnly, async (_req, res) => res.json(await Knowledge.find({}).sort({ updatedAt: -1 }).lean()));
   app.post('/api/knowledge', staffOnly, async (req, res) => {
     const { kind, title, body } = req.body;
-    res.status(201).json(await Knowledge.create({ kind, title, body }));
+    res.status(201).json(await Knowledge.create({ kind, title: asText(title), body: asText(body) }));
   });
   app.patch('/api/knowledge/:kid', staffOnly, async (req, res) => {
     await Knowledge.updateOne({ _id: req.params.kid }, { status: req.body.status === 'outdated' ? 'outdated' : 'active' });

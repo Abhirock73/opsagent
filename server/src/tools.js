@@ -2,7 +2,7 @@
 // is ALLOWED lives here in code, so a wrong or manipulated model cannot skip it.
 import crypto from 'node:crypto';
 import * as sandbox from './sandbox.js';
-import { Message } from './models.js';
+import { Message, asText } from './models.js';
 import { searchKnowledge, findSimilarCases } from './knowledge.js';
 import { logEvent, notify } from './audit.js';
 
@@ -266,12 +266,32 @@ const handlers = {
     return { ok: true, id: req.id };
   },
 
-  async save_prd({ case: c }, prd) {
+  async save_prd({ case: c }, prd = {}) {
     if (!['feature', 'enhancement'].includes(c.classification?.type)) return { error: 'Classify as feature or enhancement first.' };
-    if (!prd.acceptance_criteria?.length || !prd.success_metrics?.length) return { error: 'Acceptance criteria and success metrics are required.' };
+    const asList = (v) => {
+      if (Array.isArray(v)) return v.map(asText).filter(Boolean);
+      const s = asText(v);
+      return s ? s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) : [];
+    };
+    const clean = {
+      title: asText(prd.title),
+      problem: asText(prd.problem),
+      solution: asText(prd.solution),
+      users: asList(prd.users),
+      current_capabilities: asList(prd.current_capabilities),
+      alternatives: asList(prd.alternatives),
+      edge_cases: asList(prd.edge_cases),
+      open_questions: asList(prd.open_questions),
+      assumptions: asList(prd.assumptions),
+      acceptance_criteria: asList(prd.acceptance_criteria),
+      success_metrics: asList(prd.success_metrics),
+    };
+    if (!clean.acceptance_criteria.length || !clean.success_metrics.length) {
+      return { error: 'Acceptance criteria and success metrics are required.' };
+    }
     const version = c.prds.length + 1;
     c.prds.push({
-      ...prd,
+      ...clean,
       version,
       // Taken from the case, not the model, so agreed decisions cannot be lost.
       requirements: c.requirements.filter((r) => ['proposed', 'agreed'].includes(r.status)).map((r) => ({ ...r })),

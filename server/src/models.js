@@ -57,6 +57,12 @@ export const Event = model('Event', {
   hash: String,
 });
 
+export const asText = (v) => {
+  if (Array.isArray(v)) return v.map(asText).filter(Boolean).join('\n');
+  if (v && typeof v === 'object') return JSON.stringify(v);
+  return String(v ?? '').trim();
+};
+
 export const Knowledge = model('Knowledge', {
   kind: { type: String, enum: ['business_rule', 'doc', 'past_case', 'prd', 'feedback'] },
   title: String,
