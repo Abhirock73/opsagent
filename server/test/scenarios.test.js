@@ -15,8 +15,9 @@ import { METRICS_FIX } from './fixtures.js';
 import { useMemoryDb } from './memdb.js';
 
 const script = [];
-const generate = async () => {
+const generate = async (arg) => {
   const step = script.shift() ?? 'ok';
+  if (typeof step === 'function') return step(arg);
   if (step instanceof Error) throw step;
   if (typeof step === 'string') return { parts: [{ text: step }] };
   return { parts: step.map(([name, args]) => ({ functionCall: { name, args } })) };
@@ -405,4 +406,42 @@ test('propose_fix is rejected when reporter has not confirmed date or expected v
   assert.equal(c.attempts.length, 0);
   const toolEvent = (await Event.find({ caseId: c.id, type: 'tool_call' })).find((e) => e.data.name === 'propose_fix');
   assert.match(toolEvent.data.result, /Ask the reporter/);
+});
+
+test('second identical report receives first case in SIMILAR CASES and can be marked duplicate', async () => {
+  const first = await open('eng', 'Dialer queue stalls on 20000 accounts', ['Investigating.']);
+  let seenContext = '';
+  const second = await open('lead', 'Dialer queue stalls on 20000 accounts', [
+    ({ contents }) => {
+      seenContext = contents[0].parts[0].text;
+      return { parts: [{ functionCall: { name: 'mark_duplicate', args: { case_id: first.id, reason: 'Same dialer stall' } } }] };
+    },
+    'This issue is already being tracked.',
+  ]);
+  const block = seenContext.match(/SIMILAR CASES:\n([^\n]+)/)?.[1];
+  const similar = JSON.parse(block);
+  assert.ok(similar.some((s) => s.id === first.id && s.status === first.status && s.title === first.title && 'resolution' in s));
+  assert.equal(second.status, 'duplicate');
+  assert.equal(second.duplicateOf, first.id);
+  assert.equal(second.classification.type, 'duplicate');
+});
+
+test('requester reply does not include details of an inaccessible case', async () => {
+  const opsUser = await User.findOne({ email: 'ops@demo.io' });
+  const other = await Case.create({
+    title: 'VIP gateway batch 99 timeout',
+    requesterId: opsUser.id,
+    participantIds: [],
+    status: 'resolved',
+    resolution: { kind: 'configuration', explanation: 'Gateway secret token 77 expired' },
+  });
+  await Message.create({ caseId: other.id, authorId: opsUser.id, authorName: opsUser.name, role: 'requester', text: other.title });
+
+  const c = await open('lead', 'Gateway batch 99 timeout', [
+    `Duplicate of ${other.id} (${other.title}): Gateway secret token 77 expired.`,
+  ]);
+  const reply = (await call('lead', `/api/cases/${c.id}`)).body.messages.find((m) => m.role === 'agent').text;
+  assert.doesNotMatch(reply, new RegExp(other.id));
+  assert.doesNotMatch(reply, /VIP gateway batch 99 timeout/i);
+  assert.doesNotMatch(reply, /Gateway secret token 77 expired/i);
 });
