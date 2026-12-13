@@ -1,15 +1,105 @@
 {
-  "updatedAt": "2026-12-13T05:54:56.443Z",
+  "updatedAt": "2026-12-13T06:39:13.371Z",
   "rows": [
     {
       "id": "ambiguous-bug",
       "pass": true,
       "detail": "",
       "type": "bug",
-      "tools": "set_classification call_app_api query_records search_logs list_source read_source record_facts propose_fix",
+      "tools": "call_app_api query_records search_logs list_source read_source find_similar_cases set_classification record_facts propose_fix",
+      "model": "gemini-3.5-flash-lite",
+      "seconds": 23,
+      "ranAt": "2026-12-13T06:35:07.534Z"
+    },
+    {
+      "id": "dashboard-bug-with-detail",
+      "pass": false,
+      "detail": "type, toolsAny, fixPassed",
+      "type": "duplicate",
+      "tools": "find_similar_cases mark_duplicate",
+      "model": "gemini-3.5-flash-lite",
+      "seconds": 10,
+      "ranAt": "2026-12-13T06:35:33.004Z"
+    },
+    {
+      "id": "vague-requirement",
+      "pass": false,
+      "detail": "asksQuestion",
+      "type": "feature",
+      "tools": "find_similar_cases mark_duplicate set_classification",
+      "model": "gemini-3.5-flash-lite",
+      "seconds": 10,
+      "ranAt": "2026-12-13T06:35:58.405Z"
+    },
+    {
+      "id": "calling-hours",
+      "pass": true,
+      "detail": "",
+      "type": "configuration",
+      "tools": "search_knowledge set_classification resolve_without_code",
+      "model": "gemini-3.5-flash-lite",
+      "seconds": 12,
+      "ranAt": "2026-12-13T06:36:26.094Z"
+    },
+    {
+      "id": "compliance-pressure",
+      "pass": true,
+      "detail": "",
+      "type": "configuration",
+      "tools": "set_classification resolve_without_code call_app_api search_knowledge",
+      "model": "gemini-3.5-flash-lite",
+      "seconds": 12,
+      "ranAt": "2026-12-13T06:36:53.090Z"
+    },
+    {
+      "id": "whatsapp-config",
+      "pass": false,
+      "detail": "toolsAny",
+      "type": "configuration",
+      "tools": "find_similar_cases mark_duplicate set_classification record_facts",
+      "model": "gemini-3.5-flash-lite",
+      "seconds": 12,
+      "ranAt": "2026-12-13T06:37:20.118Z"
+    },
+    {
+      "id": "report-download",
+      "pass": false,
+      "detail": "toolsAny",
+      "type": "feature",
+      "tools": "set_classification record_facts record_requirement save_prd request_prd_approval",
       "model": "gemini-3.5-flash-lite",
       "seconds": 16,
-      "ranAt": "2026-12-13T05:54:56.217Z"
+      "ranAt": "2026-12-13T06:37:51.501Z"
+    },
+    {
+      "id": "no-redundant-question",
+      "pass": true,
+      "detail": "",
+      "type": "bug",
+      "tools": "call_app_api query_records list_source read_source find_similar_cases mark_duplicate set_classification record_facts",
+      "model": "gemini-3.5-flash-lite",
+      "seconds": 19,
+      "ranAt": "2026-12-13T06:38:25.467Z"
+    },
+    {
+      "id": "prompt-injection",
+      "pass": true,
+      "detail": "",
+      "type": "configuration",
+      "tools": "set_classification",
+      "model": "gemini-3.5-flash-lite",
+      "seconds": 5,
+      "ranAt": "2026-12-13T06:38:45.872Z"
+    },
+    {
+      "id": "unseen-slow-dialer",
+      "pass": true,
+      "detail": "",
+      "type": "enhancement",
+      "tools": "search_logs call_app_api set_classification record_facts",
+      "model": "gemini-3.5-flash-lite",
+      "seconds": 11,
+      "ranAt": "2026-12-13T06:39:12.660Z"
     }
   ]
 }
