@@ -11,6 +11,11 @@ import * as wf from './workflow.js';
 
 const { HttpError } = wf;
 const STAFF = ['product', 'engineer', 'admin'];
+const stripTech = (s) =>
+  String(s ?? '')
+    .replace(/```[\s\S]*?```/g, '[redacted]')
+    .replace(/`[^`]*`/g, '[redacted]')
+    .replace(/(?:[\w.-]+\/)*[\w.-]+\.(?:js|json|log)\b|(?:src|data|logs|test)\/[\w./-]*/gi, '[redacted]');
 
 export function createApp({ generate, jwtSecret, openPr }) {
   const app = express();
@@ -78,6 +83,7 @@ export function createApp({ generate, jwtSecret, openPr }) {
       delete o.attempts;
       delete o.pullRequest;
       delete o.escalation;
+      o.facts = o.facts.map((f) => ({ ...f, key: stripTech(f.key), value: stripTech(f.value) }));
     }
     return o;
   };
@@ -111,6 +117,9 @@ export function createApp({ generate, jwtSecret, openPr }) {
   app.get('/api/cases/:id', async (req, res) => {
     const c = await loadCase(req);
     const messages = await Message.find({ caseId: c.id }).sort({ createdAt: 1 }).lean();
+    if (!isStaff(req.user)) {
+      for (const m of messages) if (m.role === 'agent') m.text = stripTech(m.text);
+    }
     res.json({ case: view(c, req.user), messages });
   });
 

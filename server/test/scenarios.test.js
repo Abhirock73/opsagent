@@ -313,3 +313,32 @@ test('runAgent tracks transient rate_limited phase and stops at overall deadline
   const audit = await call('eng', `/api/cases/${c.id}/audit`);
   assert.deepEqual(audit.body.models, ['m-ok']);
 });
+
+test('requester does not see file paths or code in messages or facts, staff still does, stored text is unchanged', async () => {
+  const c = await open('ops', 'Totals are off.', [
+    [['record_facts', { facts: [{ key: 'bad', value: 'bug in src/metrics.js' }] }]],
+    [['record_facts', { facts: [{ key: 'good', value: 'Reversed payments were included' }] }]],
+    'Found issue in src/metrics.js with `paidAt.slice(0, 10)`.',
+  ]);
+  assert.equal(c.facts.some((f) => f.key === 'bad'), false);
+  assert.equal(c.facts.some((f) => f.key === 'good'), true);
+
+  // Also ensure even if a fact already holds a path in DB, requester view strips it without altering DB.
+  c.facts.push({ key: 'file', value: 'data/config.json', by: 'Admin' });
+  c.markModified('facts');
+  await c.save();
+
+  const reqView = (await call('ops', `/api/cases/${c.id}`)).body;
+  const reqReply = reqView.messages.find((m) => m.role === 'agent').text;
+  assert.doesNotMatch(reqReply, /src\/metrics\.js|paidAt\.slice/);
+  assert.equal(reqView.case.facts.some((f) => /data\/config\.json/.test(f.value)), false);
+
+  const staffView = (await call('eng', `/api/cases/${c.id}`)).body;
+  const staffReply = staffView.messages.find((m) => m.role === 'agent').text;
+  assert.match(staffReply, /src\/metrics\.js/);
+  assert.match(staffReply, /paidAt\.slice/);
+  assert.equal(staffView.case.facts.some((f) => f.value === 'data/config.json'), true);
+
+  const stored = (await Message.find({ caseId: c.id, role: 'agent' }).lean())[0];
+  assert.equal(stored.text, 'Found issue in src/metrics.js with `paidAt.slice(0, 10)`.');
+});

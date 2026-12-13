@@ -146,6 +146,12 @@ const handlers = {
   },
 
   async record_facts({ case: c, user }, { facts = [] }) {
+    const codeOrPath = /`|(?:src|data)\/|\.(?:js|json)\b/i;
+    for (const { key, value } of facts) {
+      if (codeOrPath.test(`${key ?? ''} ${value ?? ''}`)) {
+        return { error: 'Do not include file paths or code in facts; use plain business language.' };
+      }
+    }
     for (const { key, value } of facts) {
       const old = c.facts.find((f) => f.key === key);
       if (!old) c.facts.push({ key, value, by: user.name });
